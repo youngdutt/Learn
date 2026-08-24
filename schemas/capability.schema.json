@@ -1,0 +1,560 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://citeseen.ai/schemas/capability.schema.json",
+  "title": "Citeseen Capability Manifest",
+  "description": "Single source of truth for one Capability. Fans out to seven consumers: the runtime, the in-app catalog, the chat router, the docs article, the marketing landing page, the announcement post, and the changelog. Nothing about a Capability may be defined anywhere else.",
+  "type": "object",
+  "required": [
+    "apiVersion",
+    "id",
+    "name",
+    "version",
+    "status",
+    "category",
+    "owner",
+    "summary",
+    "runtime",
+    "chat",
+    "quality",
+    "pricing",
+    "docs",
+    "marketing"
+  ],
+  "additionalProperties": false,
+
+  "properties": {
+    "apiVersion": {
+      "const": "citeseen.ai/v1",
+      "description": "Manifest contract version. Bumped only when the schema makes a breaking change."
+    },
+
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 64,
+      "description": "Stable, immutable slug. Doubles as the marketing URL segment (/capabilities/<id>) and the runtime registry key. Never change this after first publish — changing it orphans links, analytics, and saved runs."
+    },
+
+    "name": {
+      "type": "string",
+      "maxLength": 60,
+      "description": "Display name in the dashboard and catalog. Title case, no 'AI' prefix."
+    },
+
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+      "description": "Semver, independent per Capability. MAJOR = breaking input/output change (existing saved runs stop replaying). MINOR = new optional input or improved output. PATCH = prompt/graph tuning with no contract change."
+    },
+
+    "status": {
+      "enum": ["draft", "alpha", "beta", "ga", "deprecated"],
+      "description": "Lifecycle. Only 'beta' and 'ga' are visible to customers by default. Marketing pages are never generated below 'beta' — see marketing.publishGate."
+    },
+
+    "category": {
+      "type": "string",
+      "description": "Top-level catalog grouping. Must exist in /taxonomy/categories.yaml — the catalog nav is generated from that file, not from free text."
+    },
+
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+      "maxItems": 12,
+      "description": "Secondary facets for in-app filtering and marketing internal-link clustering."
+    },
+
+    "owner": {
+      "type": "string",
+      "description": "GitHub handle or team responsible. Paged when this Capability's SLO burns."
+    },
+
+    "summary": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "One sentence describing what it does for the user, in their words. Reused verbatim in the catalog card, the chat router description, and the landing page subhead — so write it once and write it well."
+    },
+
+    "runtime": {
+      "type": "object",
+      "required": ["inputs", "outputs", "graph", "primitives", "limits"],
+      "additionalProperties": false,
+      "description": "Everything the execution engine needs. If the runtime needs something not expressible here, extend the schema — do not add a code path keyed on capability id.",
+      "properties": {
+        "inputs": {
+          "type": "object",
+          "description": "JSON Schema for the parameters. This drives THREE surfaces from one definition: the in-app form, the chat router's argument extraction, and API validation. Use 'title' and 'description' on every property — they become form labels and help text. Use 'x-ui' for widget hints.",
+          "required": ["type", "properties"],
+          "properties": {
+            "type": { "const": "object" },
+            "properties": { "type": "object" },
+            "required": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+
+        "outputs": {
+          "type": "object",
+          "required": ["artifacts"],
+          "additionalProperties": false,
+          "properties": {
+            "artifacts": {
+              "type": "array",
+              "minItems": 1,
+              "description": "What the run produces. Artifact kinds are what the marketing page can embed and what the user can export.",
+              "items": {
+                "type": "object",
+                "required": ["key", "kind"],
+                "additionalProperties": false,
+                "properties": {
+                  "key": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+                  "kind": {
+                    "enum": ["markdown", "html", "image", "video", "csv", "json", "pdf", "url", "external_action"],
+                    "description": "'external_action' means the run changed something outside Citeseen (a post published, a link placed). These require receipts — see outputs.receipts."
+                  },
+                  "label": { "type": "string" },
+                  "embeddable": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Whether this artifact may be rendered on the public landing page as proof. Only set true for artifacts safe to show without customer data."
+                  }
+                }
+              }
+            },
+            "receipts": {
+              "type": "boolean",
+              "default": false,
+              "description": "Required true when any artifact kind is 'external_action'. The run must persist verifiable evidence the action happened (URL, API response, screenshot). This is the difference between a capability that generates and one that executes — do not ship an executing capability without receipts."
+            }
+          }
+        },
+
+        "graph": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Ordered execution steps. Each step calls exactly one primitive. If you cannot express a Capability as a composition of primitives, the missing piece is a primitive — add it to packages/primitives, do not inline bespoke code here.",
+          "items": {
+            "type": "object",
+            "required": ["id", "primitive"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+              "primitive": {
+                "type": "string",
+                "description": "Name from packages/primitives. Must appear in runtime.primitives."
+              },
+              "with": {
+                "type": "object",
+                "description": "Arguments. Reference prior steps with ${steps.<id>.<key>} and inputs with ${inputs.<key>}."
+              },
+              "when": {
+                "type": "string",
+                "description": "Optional expression; step is skipped when it evaluates false."
+              },
+              "forEach": {
+                "type": "string",
+                "description": "Optional expression resolving to an array; the step runs once per element, in parallel up to limits.maxConcurrency."
+              },
+              "retry": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 5, "default": 1 },
+                  "backoff": { "enum": ["none", "linear", "exponential"], "default": "exponential" }
+                }
+              }
+            }
+          }
+        },
+
+        "primitives": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "description": "Allowlist of primitives this Capability may call. Enforced at execution, not just documented. A graph step referencing an unlisted primitive fails validation in CI."
+        },
+
+        "connectors": {
+          "type": "array",
+          "description": "Third-party integrations the user must have connected before this Capability can run. The dashboard uses this to show a connect-first state instead of failing mid-run.",
+          "items": {
+            "type": "object",
+            "required": ["provider", "scopes"],
+            "additionalProperties": false,
+            "properties": {
+              "provider": { "type": "string" },
+              "scopes": { "type": "array", "items": { "type": "string" } },
+              "optional": { "type": "boolean", "default": false }
+            }
+          }
+        },
+
+        "context": {
+          "type": "array",
+          "items": {
+            "enum": ["brand", "products", "audience", "tone", "prior_outputs", "site", "competitors"]
+          },
+          "description": "Slices of the customer's business context graph this Capability reads. THIS IS THE MOAT. A Capability that declares no context is a prompt wrapper and should be justified in review."
+        },
+
+        "limits": {
+          "type": "object",
+          "required": ["timeoutSeconds", "maxCostUnits"],
+          "additionalProperties": false,
+          "properties": {
+            "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 3600 },
+            "maxCostUnits": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Hard ceiling on spend for one run. The runtime aborts past this. Unbounded inference against flat pricing is how these products die."
+            },
+            "maxConcurrency": { "type": "integer", "minimum": 1, "default": 4 }
+          }
+        }
+      }
+    },
+
+    "chat": {
+      "type": "object",
+      "required": ["invocable", "intent"],
+      "additionalProperties": false,
+      "description": "How the chat router decides to start this Capability. Keeping this in the manifest is what makes button-start and chat-start the same thing rather than two implementations that drift.",
+      "properties": {
+        "invocable": {
+          "type": "boolean",
+          "description": "False for Capabilities that are too destructive or too expensive to trigger from a sentence."
+        },
+        "intent": {
+          "type": "string",
+          "description": "Router-facing description of when to choose this Capability. Written for a model, not a human."
+        },
+        "examples": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 3,
+          "description": "Real utterances that should route here. These double as router eval cases — CI asserts each one routes to this id."
+        },
+        "notWhen": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Utterances that must NOT route here. Add one every time the router misfires in production; it becomes a permanent regression test."
+        },
+        "confirmBeforeRun": {
+          "type": "boolean",
+          "default": false,
+          "description": "Force an explicit confirmation step in chat. Set true for anything with external side effects or cost above a threshold."
+        }
+      }
+    },
+
+    "quality": {
+      "type": "object",
+      "required": ["evals", "slo"],
+      "additionalProperties": false,
+      "properties": {
+        "evals": {
+          "type": "object",
+          "required": ["path", "minPassRate"],
+          "additionalProperties": false,
+          "properties": {
+            "path": { "type": "string", "description": "Directory of golden cases, relative to the capability dir." },
+            "minPassRate": {
+              "type": "number", "minimum": 0, "maximum": 1,
+              "description": "CI gate. A merge that drops below this fails. This is the only thing standing between weekly shipping and weekly regressions."
+            },
+            "graders": {
+              "type": "array",
+              "items": { "enum": ["exact", "schema", "rubric", "assertion", "human"] },
+              "default": ["schema"]
+            }
+          }
+        },
+        "slo": {
+          "type": "object",
+          "required": ["successRate"],
+          "additionalProperties": false,
+          "properties": {
+            "successRate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "p95Seconds": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+
+    "pricing": {
+      "type": "object",
+      "required": ["meter", "creditsPerUnit", "cost"],
+      "additionalProperties": false,
+      "description": "What the customer is billed, and what it actually costs us. These are deliberately two separate structures: `meter` is the axis you SELL on, `cost.scalesWith` is the axis spend actually grows on. When they differ, margin inverts on your heaviest users — so CI compares them and makes you say so out loud.",
+      "properties": {
+        "meter": {
+          "type": "object",
+          "required": ["counts", "unit"],
+          "additionalProperties": false,
+          "description": "What the customer is charged for, stated precisely enough that the app, the invoice, and the landing page cannot disagree.",
+          "properties": {
+            "counts": {
+              "type": "string",
+              "description": "The billable quantity. Either 'run' (flat per successful run), the name of a property in runtime.inputs (bill per unit of that input — e.g. 'variantCount'), or 'artifact:<key>' (bill per item produced under that artifact key). Anything else fails CI. 'per_output_item' as a bare phrase is exactly the ambiguity this field replaces: six variants across two placements is six items or twelve depending on who you ask, and that is a 2x pricing error."
+            },
+            "unit": {
+              "type": "string",
+              "maxLength": 24,
+              "description": "Singular noun the customer sees: 'variant', 'article', 'link', 'run'. Used verbatim in the catalog card, the run form, the docs, and the landing page — write it once, here."
+            },
+            "includedPerUnit": {
+              "type": "object",
+              "additionalProperties": { "type": "integer", "minimum": 1 },
+              "description": "Quantities of OTHER cost drivers bundled into one billable unit, as {inputName: count}. E.g. {placements: 2} means one variant includes two rendered placements. Exceeding the bundle costs more to serve than it earns — declare the overage below or accept the margin hit knowingly."
+            },
+            "overagePerExtra": {
+              "type": "object",
+              "additionalProperties": { "type": "number", "minimum": 0 },
+              "description": "Extra credits per unit beyond the bundle, as {inputName: credits}. Omit only where the overage genuinely does not move cost."
+            }
+          }
+        },
+
+        "creditsPerUnit": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Credits deducted per billable unit, before overages."
+        },
+
+        "minimumCredits": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Floor per run. Protects capabilities with real fixed setup cost from a one-unit run that bills almost nothing."
+        },
+
+        "cost": {
+          "type": "object",
+          "required": ["expectedUnitCost", "scalesWith"],
+          "additionalProperties": false,
+          "description": "Our side of the trade. Populate from real eval-run cost telemetry, not from a guess — run-evals.mjs records per-run cost for exactly this.",
+          "properties": {
+            "expectedUnitCost": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Median internal cost units to serve one billable unit, at the default settings of every input in cost.scalesWith."
+            },
+            "p95UnitCost": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "95th-percentile cost for one unit. The gap between this and expectedUnitCost is your exposure on retries and long runs."
+            },
+            "scalesWith": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string" },
+              "description": "Every input or condition that actually drives spend — 'variantCount', 'placements', 'run' for fixed overhead. If this list is longer than what meter.counts bills on, the difference is unpriced and CI will say so."
+            },
+            "marginFloor": {
+              "type": "number",
+              "minimum": 1,
+              "default": 3,
+              "description": "Required ratio of revenue to cost at p95. CI fails below it. A capability that cannot clear the floor is either underpriced or too expensive to run, and both are decisions to make before launch rather than at the first invoice."
+            }
+          }
+        },
+
+        "freeTrial": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Unauthenticated runs from the public landing page. This is what makes the page non-thin — and it is a page anyone on the internet can POST to, so it is also an abuse surface with your model bill behind it. Every cap here is required in practice.",
+          "properties": {
+            "runs": { "type": "integer", "minimum": 0, "default": 0 },
+            "maxUnitsPerRun": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Cap the billable quantity on a free run. A demo that renders 12 variants is a demo someone will script."
+            },
+            "perIpPerDay": { "type": "integer", "minimum": 1, "default": 2 },
+            "dailyCostCeiling": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Total cost units this capability's free demo may burn per day across everyone. Past it the page shows sample output instead of running. Not optional — it is the only thing standing between a scraped landing page and an unbounded bill."
+            }
+          }
+        }
+      }
+    },
+
+    "docs": {
+      "type": "object",
+      "required": ["slug", "sections", "seo"],
+      "additionalProperties": false,
+      "description": "The docs article at docs.citeseen.ai. Unlike the marketing surfaces, docs are NOT gated on real usage — they ship with the Capability at merge. A user who has the Capability in their dashboard on day one needs documentation on day one; making them wait 25 runs for it is backwards. Docs are also the only surface that is EDITED rather than published once: every version bump regenerates them.",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)*$",
+          "description": "Path under docs.citeseen.ai. Convention: <category>/<id>."
+        },
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Which generated sections to render. 'inputs', 'outputs', 'connectors', and 'limits' are generated FROM the manifest, so the docs can never drift from what the runtime actually does — the whole reason docs live here rather than in a separate CMS.",
+          "items": {
+            "enum": [
+              "what-it-does",
+              "when-to-use",
+              "inputs",
+              "outputs",
+              "connectors",
+              "limits",
+              "pricing",
+              "failure-modes",
+              "examples",
+              "chat-usage",
+              "changelog"
+            ]
+          }
+        },
+        "handwritten": {
+          "type": "string",
+          "description": "Optional path to an .mdx file spliced into the generated article. This is where the things a generator cannot know go: gotchas, when NOT to use this, workarounds, hard-won advice. If every capability's docs are 100% generated, they read like generated docs."
+        },
+        "failureModes": {
+          "type": "array",
+          "description": "What goes wrong, what the user sees, and what they should do. Almost nobody documents this, and it is the single biggest deflector of support tickets. Add an entry every time a user hits something confusing.",
+          "items": {
+            "type": "object",
+            "required": ["symptom", "cause", "resolution"],
+            "additionalProperties": false,
+            "properties": {
+              "symptom": { "type": "string" },
+              "cause": { "type": "string" },
+              "resolution": { "type": "string" }
+            }
+          }
+        },
+        "seo": {
+          "type": "object",
+          "required": ["targetQuery", "title"],
+          "additionalProperties": false,
+          "description": "Docs target HOW-TO intent; the landing page targets TOOL intent. These must not overlap, or two of your own pages compete for one query. CI enforces uniqueness across every surface, not just within this one.",
+          "properties": {
+            "targetQuery": {
+              "type": "string",
+              "description": "Informational/how-to phrasing. 'how to test instagram ad variants', not 'instagram ad maker'."
+            },
+            "title": { "type": "string", "maxLength": 60 },
+            "metaDescription": { "type": "string", "maxLength": 160 },
+            "canonicalTo": {
+              "enum": ["self", "landing"],
+              "default": "self",
+              "description": "Set 'landing' only when this article genuinely duplicates the landing page's intent and you would rather consolidate. Default is 'self' — docs should earn their own rankings."
+            }
+          }
+        },
+        "reviewOnMajor": {
+          "const": true,
+          "description": "Not configurable. A MAJOR version bump means the input or output contract changed, so the regenerated article requires human review and a migration note. Silently rewriting docs under users who built a process on the old behaviour is worse than having no docs."
+        }
+      }
+    },
+
+    "marketing": {
+      "type": "object",
+      "required": ["headline", "problem", "audience", "seo", "publishGate"],
+      "additionalProperties": false,
+      "description": "Drives the generated landing page and announcement post. Generated content is opened as a review PR, never published straight to production.",
+      "properties": {
+        "headline": { "type": "string", "maxLength": 70 },
+        "problem": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "The job-to-be-done in the customer's language, before Citeseen exists. The blog post is built around this, not around the release."
+        },
+        "audience": { "type": "string", "maxLength": 120 },
+        "seo": {
+          "type": "object",
+          "required": ["targetQuery", "title", "metaDescription"],
+          "additionalProperties": false,
+          "properties": {
+            "targetQuery": { "type": "string", "description": "One primary query. Duplicates across manifests fail CI — two pages targeting one query is self-cannibalisation." },
+            "secondaryQueries": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
+            "title": { "type": "string", "maxLength": 60 },
+            "metaDescription": { "type": "string", "maxLength": 160 },
+            "relatedCapabilities": {
+              "type": "array",
+              "items": { "type": "string" },
+              "maxItems": 6,
+              "description": "Capability ids to internal-link to. Must resolve to real published manifests."
+            }
+          }
+        },
+        "proof": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What the page shows that a template cannot fake. A page with no proof is a thin page.",
+          "properties": {
+            "fixtures": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Paths to real committed outputs from real runs, rendered on the page."
+            },
+            "liveDemo": {
+              "type": "boolean",
+              "default": false,
+              "description": "Whether the page runs the Capability in-browser for the visitor. Requires pricing.freeTrialRuns > 0."
+            },
+            "showUsageStats": { "type": "boolean", "default": true }
+          }
+        },
+        "publishGate": {
+          "type": "object",
+          "required": ["minRealRuns", "minSuccessRate", "requiresHumanReview"],
+          "additionalProperties": false,
+          "description": "Publication is decoupled from shipping. The Capability goes live to users on merge; the public page waits until it has earned something real to say. This is the structural defence against scaled-content-abuse — the page cannot exist before the substance does.",
+          "properties": {
+            "minRealRuns": { "type": "integer", "minimum": 1, "default": 25 },
+            "minSuccessRate": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.9 },
+            "minDistinctAccounts": { "type": "integer", "minimum": 1, "default": 3 },
+            "requiresHumanReview": {
+              "const": true,
+              "description": "Not configurable. Every generated page and post passes a human before publish. At weekly cadence this costs one person twenty minutes and is the difference between a content asset and a manual action."
+            }
+          }
+        }
+      }
+    },
+
+    "changelog": {
+      "type": "array",
+      "description": "Append-only. Generates the public changelog entry and the 'what changed' section of any follow-up post.",
+      "items": {
+        "type": "object",
+        "required": ["version", "date", "change"],
+        "additionalProperties": false,
+        "properties": {
+          "version": { "type": "string" },
+          "date": { "type": "string", "format": "date" },
+          "change": { "type": "string" },
+          "breaking": { "type": "boolean", "default": false }
+        }
+      }
+    },
+
+    "deprecation": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Required once status is 'deprecated'. Thousands of Capabilities over five years means retirement is a routine operation, not an exception — give it a first-class field now.",
+      "properties": {
+        "since": { "type": "string", "format": "date" },
+        "removeAfter": { "type": "string", "format": "date" },
+        "replacedBy": { "type": "string" },
+        "reason": { "type": "string" }
+      }
+    }
+  },
+
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "deprecated" } }, "required": ["status"] },
+      "then": { "required": ["deprecation"] }
+    }
+  ]
+}

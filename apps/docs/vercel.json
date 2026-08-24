@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "ignoreCommand": "npx turbo-ignore citeseen-docs",
+  "headers": [
+    {
+      "//": "Same rule as marketing: non-production copies must never be crawlable. With a docs page per capability, a crawlable staging copy duplicates the entire docs tree at the rate we ship.",
+      "source": "/(.*)",
+      "missing": [{ "type": "host", "value": "docs.citeseen.ai" }],
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }]
+    }
+  ]
+}

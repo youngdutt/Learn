@@ -1,0 +1,209 @@
+# Stage 1 of 2. Runs on every change to a capability.
+# Gets the Capability in front of users. Does NOT touch the marketing site —
+# that is promote.yml, and the separation is deliberate.
+name: ship-capability
+
+on:
+  pull_request:
+    paths: ["capabilities/**", "schemas/**", "packages/primitives/**"]
+  push:
+    branches: [main]
+    paths: ["capabilities/**"]
+
+concurrency:
+  group: ship-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changed:
+    name: detect changed capabilities
+    runs-on: ubuntu-latest
+    outputs:
+      ids: ${{ steps.detect.outputs.ids }}
+      any: ${{ steps.detect.outputs.any }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: detect
+        # Emits a JSON array of capability ids touched by this change, so every
+        # downstream job runs as a matrix — one capability failing never blocks
+        # an unrelated one from shipping the same week.
+        run: node tooling/ci/detect-changed.mjs >> "$GITHUB_OUTPUT"
+
+  validate:
+    name: validate manifest
+    needs: changed
+    if: needs.changed.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ${{ fromJson(needs.changed.outputs.ids) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+
+      - name: JSON Schema
+        run: npx ajv validate -s schemas/capability.schema.json
+             -d capabilities/${{ matrix.id }}/manifest.yaml --spec=draft2020 --strict=true
+
+      # Everything below is a cross-manifest invariant the schema cannot express.
+      # These are the checks that stop a 1,000-capability repo from rotting.
+      - name: Repo invariants
+        run: node tooling/ci/invariants.mjs ${{ matrix.id }}
+        # asserts:
+        #   - id is globally unique and unchanged from the previous commit
+        #   - version bumped, and bumped correctly for the kind of diff
+        #     (input/output schema change without a MAJOR bump fails here)
+        #   - every graph step's primitive appears in runtime.primitives
+        #   - every primitive exists in packages/primitives and is not deprecated
+        #   - marketing.seo.targetQuery is unique across ALL manifests
+        #     (two pages chasing one query is self-cannibalisation, caught at merge)
+        #   - marketing.seo.relatedCapabilities resolve to real published ids
+        #   - category exists in taxonomy/categories.yaml
+        #   - external_action artifacts have outputs.receipts = true
+        #   - runtime.context is non-empty, or the PR carries the
+        #     'prompt-wrapper-approved' label — a Capability with no business
+        #     context is the thing we said we would not ship by accident
+
+  evals:
+    name: capability evals
+    needs: [changed, validate]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ${{ fromJson(needs.changed.outputs.ids) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+
+      - name: Run golden cases
+        env:
+          CITESEEN_ENV: eval
+          MODEL_KEYS: ${{ secrets.MODEL_KEYS }}
+        # Gates on quality.evals.minPassRate from the manifest.
+        # Cost of every run is recorded so a prompt change that quietly doubles
+        # spend shows up as a diff, not as a surprise on the monthly bill.
+        run: node tooling/ci/run-evals.mjs ${{ matrix.id }} --report=eval-report.json
+
+      - name: Router evals
+        # Asserts every chat.examples utterance routes to this id, and every
+        # chat.notWhen utterance does not. Run against the WHOLE registry, not
+        # this capability alone — adding capability #400 must not steal
+        # capability #12's traffic. This is the check that makes chat-start
+        # survive scale.
+        run: node tooling/ci/run-router-evals.mjs ${{ matrix.id }} --against=all
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report-${{ matrix.id }}
+          path: eval-report.json
+
+      - name: Comment results on PR
+        if: github.event_name == 'pull_request'
+        run: node tooling/ci/comment-eval-report.mjs ${{ matrix.id }}
+
+  deploy:
+    name: deploy to runtime registry
+    needs: [changed, validate, evals]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    strategy:
+      max-parallel: 1
+      matrix:
+        id: ${{ fromJson(needs.changed.outputs.ids) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+
+      - name: Publish manifest
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        # Capabilities are DATA. This uploads a manifest to the registry; it does
+        # not deploy an application. If shipping a capability ever requires a
+        # container build, the architecture has drifted and needs correcting.
+        run: node tooling/ci/publish-manifest.mjs ${{ matrix.id }}
+
+      - name: Set rollout
+        # New and MAJOR-bumped capabilities land behind a flag at 0% and are
+        # opened up by the owner. MINOR/PATCH inherit the existing rollout.
+        run: node tooling/ci/set-rollout.mjs ${{ matrix.id }}
+
+      - name: Update in-app catalog
+        # Catalog entry is generated from the same manifest — the dashboard card
+        # and the runtime can never disagree about what a Capability does.
+        run: node tooling/ci/sync-catalog.mjs ${{ matrix.id }}
+
+      - name: Append changelog
+        run: node tooling/ci/sync-changelog.mjs ${{ matrix.id }}
+
+  docs:
+    name: publish docs article
+    needs: [changed, validate, evals, deploy]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ${{ fromJson(needs.changed.outputs.ids) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+
+      # Docs ship WITH the capability, not after it. The moment deploy runs,
+      # this capability is in someone's dashboard — making the first 25 users
+      # work without documentation to satisfy a gate designed for public
+      # marketing pages gets the reasoning backwards. See SURFACES.md.
+      - name: Generate or edit the article
+        # inputs / outputs / connectors / limits sections are rendered FROM the
+        # manifest, so the docs cannot drift from what the runtime does.
+        # docs.handwritten is spliced in verbatim.
+        run: node tooling/gen/docs-article.mjs ${{ matrix.id }}
+             --out=apps/docs/content
+
+      - name: Cross-surface similarity
+        # Pairwise check across this capability's docs, landing page, and blog
+        # post. Above 0.75 between any two means the same page was written twice
+        # with different headings. Also re-checks targetQuery uniqueness across
+        # EVERY surface of EVERY capability, not just within docs.
+        run: node tooling/ci/content-preflight.mjs ${{ matrix.id }} --surfaces=docs
+
+      - name: Determine release type
+        id: bump
+        run: node tooling/ci/version-bump-kind.mjs ${{ matrix.id }} >> "$GITHUB_OUTPUT"
+
+      # PATCH and MINOR publish straight through — nothing user-visible broke.
+      - name: Commit docs directly
+        if: steps.bump.outputs.kind != 'major'
+        run: |
+          git config user.name  "citeseen-bot"
+          git config user.email "bot@citeseen.ai"
+          git add apps/docs/content
+          git diff --staged --quiet || git commit -m "docs(${{ matrix.id }}): sync to v${{ steps.bump.outputs.version }}"
+          git push
+
+      # MAJOR means the input/output contract changed. Silently rewriting the
+      # page under a customer who built a process on the old behaviour is worse
+      # than having no docs. docs.reviewOnMajor is const:true in the schema.
+      - name: Open docs review PR
+        if: steps.bump.outputs.kind == 'major'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node tooling/ci/open-docs-pr.mjs ${{ matrix.id }}
+             --label=docs-review
+             --require-migration-note
+             --title="Docs: ${{ matrix.id }} v${{ steps.bump.outputs.version }} (breaking)"

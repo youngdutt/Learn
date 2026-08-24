@@ -1,0 +1,30 @@
+{
+  "name": "citeseen",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "validate": "node tooling/ci/validate-all.mjs",
+    "invariants": "node tooling/ci/invariants.mjs",
+    "evals": "node tooling/ci/run-evals.mjs"
+  },
+  "devDependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "turbo": "^2.5.0",
+    "typescript": "^5.7.0",
+    "yaml": "^2.9.0"
+  },
+  "dependencies": {
+    "inngest": "^3.27.0"
+  }
+}

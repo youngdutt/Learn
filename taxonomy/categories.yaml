@@ -1,0 +1,22 @@
+# Catalog navigation is generated from this file. A manifest whose `category`
+# is not listed here fails CI. Adding a category is a deliberate act — the
+# catalog is a browsing surface, not a tag cloud.
+categories:
+  - id: paid-social
+    name: Paid Social
+    description: Ad creative, copy, and campaign operations for social platforms.
+  - id: seo
+    name: SEO
+    description: Rankings, technical health, link acquisition, and content planning.
+  - id: content
+    name: Content
+    description: Long-form writing, repurposing, and editorial workflow.
+  - id: lifecycle
+    name: Lifecycle
+    description: Email, nurture sequences, and retention messaging.
+  - id: brand
+    name: Brand
+    description: Voice, positioning, and asset systems.
+  - id: research
+    name: Research
+    description: Competitive, market, and customer intelligence.

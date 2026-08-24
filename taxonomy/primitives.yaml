@@ -1,0 +1,40 @@
+# The scarce resource. Target 20-30 total, ever.
+#
+# A capability that needs something not listed here needs a NEW PRIMITIVE,
+# reusable by every future capability — not bespoke code. If this file grows
+# past ~30 entries, the boundary between "primitive" and "capability" has
+# blurred and needs re-drawing.
+primitives:
+  - name: context.load
+    status: stable
+    description: Reads slices of the customer's business context graph. The moat.
+  - name: llm.structured
+    status: stable
+    description: Schema-constrained model call. Retries on validation failure.
+  - name: llm.text
+    status: stable
+    description: Freeform model call. Prefer llm.structured wherever output is consumed downstream.
+  - name: image.generate
+    status: stable
+    description: Text-to-image with brand-kit conditioning.
+  - name: image.compose
+    status: stable
+    description: Layout, overlay, logo placement, safe-area handling.
+  - name: image.inspect
+    status: stable
+    description: Programmatic QA on rendered images. Legibility, contrast, bounds.
+  - name: export.csv
+    status: stable
+    description: Templated tabular export.
+  - name: search.serp
+    status: planned
+    description: Search results retrieval for research and SEO capabilities.
+  - name: browser.act
+    status: planned
+    description: Authenticated browser actions. Required for executing capabilities.
+  - name: http.request
+    status: planned
+    description: Arbitrary authenticated API call through the connector credential vault.
+  - name: publish.platform
+    status: planned
+    description: Publishes to a connected platform and returns a receipt. Never use without outputs.receipts.

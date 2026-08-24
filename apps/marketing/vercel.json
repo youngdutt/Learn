@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "ignoreCommand": "npx turbo-ignore citeseen-marketing",
+  "headers": [
+    {
+      "//": "Non-production deploys must never be indexed. A crawlable copy of the marketing site duplicates every capability page at the same rate we ship them. Vercel Deployment Protection is layer one; this header is layer two.",
+      "source": "/(.*)",
+      "has": [{ "type": "header", "key": "x-vercel-deployment-url" }],
+      "missing": [{ "type": "host", "value": "citeseen.ai" }],
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    }
+  ]
+}

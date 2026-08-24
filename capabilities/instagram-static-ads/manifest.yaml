@@ -1,0 +1,289 @@
+# yaml-language-server: $schema=../../schemas/capability.schema.json
+apiVersion: citeseen.ai/v1
+
+id: instagram-static-ads
+name: Instagram Static Ads
+version: 1.4.0
+status: beta
+category: paid-social
+tags: [instagram, meta-ads, creative, static, ad-copy]
+owner: jdutton
+summary: >-
+  Generates on-brand static Instagram ad creative and matching copy variants for
+  one offer, sized for feed and story placements.
+
+runtime:
+  inputs:
+    type: object
+    required: [offer, objective, variantCount]
+    properties:
+      offer:
+        type: string
+        title: What are you advertising?
+        description: A product, service, or promotion. Pulled from your product catalog if you have one connected.
+        maxLength: 300
+        x-ui: { widget: product-picker, allowFreeText: true }
+      objective:
+        type: string
+        title: Campaign objective
+        enum: [awareness, traffic, leads, sales, app-installs]
+        x-ui: { widget: segmented }
+      variantCount:
+        type: integer
+        title: How many variants?
+        minimum: 1
+        maximum: 12
+        default: 4
+      placements:
+        type: array
+        title: Placements
+        items: { type: string, enum: ["1:1", "4:5", "9:16"] }
+        default: ["1:1", "4:5"]
+      angle:
+        type: string
+        title: Creative angle (optional)
+        description: Leave blank and Citeseen picks angles from what has worked for you before.
+        maxLength: 200
+
+  outputs:
+    artifacts:
+      - key: creatives
+        kind: image
+        label: Ad creatives
+        embeddable: true
+      - key: copy_variants
+        kind: json
+        label: Primary text, headline, and description per creative
+        embeddable: true
+      - key: handoff_sheet
+        kind: csv
+        label: Meta Ads Manager bulk-import sheet
+        embeddable: false
+    receipts: false # generates only; does not publish to Meta. See instagram-ad-publisher for that.
+
+  graph:
+    - id: load_context
+      primitive: context.load
+      with:
+        slices: [brand, products, audience, tone, prior_outputs]
+        priorOutputsFilter: { capability: instagram-static-ads, outcome: high_performing, limit: 20 }
+
+    - id: pick_angles
+      primitive: llm.structured
+      with:
+        model: reasoning-tier
+        schema: ./schemas/angles.json
+        context: ${steps.load_context.output}
+        instruction: >-
+          Propose ${inputs.variantCount} distinct creative angles for ${inputs.offer}
+          against objective ${inputs.objective}. Bias toward angles adjacent to the
+          customer's historically high-performing creative. No two angles may share
+          a primary emotional driver.
+        overrideAngle: ${inputs.angle}
+
+    - id: write_copy
+      primitive: llm.structured
+      forEach: ${steps.pick_angles.output.angles}
+      with:
+        model: fast-tier
+        schema: ./schemas/ad-copy.json
+        brandVoice: ${steps.load_context.output.tone}
+        instruction: Write primary text, headline, and link description for this angle.
+      retry: { maxAttempts: 2, backoff: exponential }
+
+    - id: render
+      primitive: image.generate
+      forEach: ${steps.pick_angles.output.angles}
+      with:
+        placements: ${inputs.placements}
+        brandKit: ${steps.load_context.output.brand.kit}
+        productImagery: ${steps.load_context.output.products.assets}
+      retry: { maxAttempts: 3, backoff: exponential }
+
+    - id: compose
+      primitive: image.compose
+      forEach: ${steps.render.output}
+      with:
+        overlayCopy: ${steps.write_copy.output}
+        logo: ${steps.load_context.output.brand.kit.logo}
+        safeArea: instagram
+
+    - id: qa
+      primitive: image.inspect
+      forEach: ${steps.compose.output}
+      with:
+        checks: [text_legibility, safe_area_bounds, logo_contrast, text_area_ratio]
+        onFail: regenerate_once
+
+    - id: sheet
+      primitive: export.csv
+      with:
+        template: meta-ads-bulk-import
+        rows: ${steps.write_copy.output}
+        assets: ${steps.qa.output.passed}
+
+  primitives:
+    - context.load
+    - llm.structured
+    - image.generate
+    - image.compose
+    - image.inspect
+    - export.csv
+
+  connectors:
+    - provider: meta-business
+      scopes: [ads_read]
+      optional: true # only needed to read historical performance for prior_outputs
+
+  context: [brand, products, audience, tone, prior_outputs]
+
+  limits:
+    timeoutSeconds: 420
+    maxCostUnits: 3.5
+    maxConcurrency: 6
+
+chat:
+  invocable: true
+  intent: >-
+    Choose when the user wants static (non-video) image ad creative for Instagram
+    or Meta placements, with or without accompanying ad copy. Do not choose for
+    organic posts, stories content, video ads, or for publishing to Meta.
+  examples:
+    - make me some instagram ads for the new pricing plan
+    - I need 6 static ad creatives for our summer promo
+    - can you do meta ad creative for the onboarding offer, square and 4:5
+    - whip up instagram ad variants for the free trial
+  notWhen:
+    - write an instagram caption for today's post
+    - make a reel about our new feature
+    - publish these ads to my meta account
+    - design an instagram story template
+  confirmBeforeRun: false
+
+quality:
+  evals:
+    path: ./evals
+    minPassRate: 0.92
+    graders: [schema, rubric, assertion]
+  slo:
+    successRate: 0.97
+    p95Seconds: 240
+
+pricing:
+  # Billed per VARIANT, not per rendered image. A variant is the unit of value — the
+  # customer wants six ads, and the fact that each one renders at two aspect ratios is
+  # a format detail they should not be taxed for. Billing per image would penalise
+  # exactly the behaviour we want (running feed AND story), and "12 credits an ad" is
+  # quotable in a way "12 credits per rendered placement" is not.
+  meter:
+    counts: variantCount
+    unit: variant
+    includedPerUnit:
+      placements: 2      # one variant covers two placements; the third costs more to serve
+    overagePerExtra:
+      placements: 4
+  creditsPerUnit: 12
+  minimumCredits: 12     # load_context and pick_angles are paid for whether you ask for 1 variant or 12
+
+  cost:
+    expectedUnitCost: 0.38   # from eval-run telemetry at 2 placements
+    p95UnitCost: 0.62        # render retries are the tail
+    scalesWith: [variantCount, placements, run]
+    marginFloor: 3.0
+
+  freeTrial:
+    runs: 1
+    maxUnitsPerRun: 2        # the landing-page demo renders two variants, never six
+    perIpPerDay: 2
+    dailyCostCeiling: 40     # past this the page shows committed fixtures instead of running
+
+docs:
+  slug: paid-social/instagram-static-ads
+  sections:
+    - what-it-does
+    - when-to-use
+    - inputs
+    - outputs
+    - connectors
+    - chat-usage
+    - limits
+    - pricing
+    - failure-modes
+    - examples
+    - changelog
+  handwritten: ./docs/notes.mdx
+  failureModes:
+    - symptom: Creatives come back with the logo overlapping the headline.
+      cause: The brand kit has no clear-space rule set, so compose has nothing to respect.
+      resolution: Set logo clear space in Brand Kit → Logo, then re-run. Existing runs are not retroactively fixed.
+    - symptom: All variants feel like the same idea in different colours.
+      cause: The offer text was too narrow for the angle generator to find distinct emotional drivers.
+      resolution: Broaden the offer description, or set an explicit angle and run twice with different angles.
+    - symptom: Angles ignore past performance.
+      cause: Meta is not connected, or the ads_read scope was revoked.
+      resolution: Reconnect Meta in Settings → Connections. Without it the capability still runs, just without performance seeding.
+    - symptom: Run stops partway with a budget error.
+      cause: Hit the per-run cost ceiling, usually from a high variant count with three placements.
+      resolution: Reduce variants or placements. Completed steps are not re-billed when you re-run.
+  seo:
+    targetQuery: how many instagram ad variants should you test
+    title: Instagram Static Ads — Citeseen Docs
+    metaDescription: How the Instagram Static Ads capability works — inputs, placements, brand kit behaviour, costs, and what to do when output looks wrong.
+    canonicalTo: self
+  reviewOnMajor: true
+
+marketing:
+  headline: Static Instagram ads that already look like your brand
+  problem: >-
+    Static ad creative is the bottleneck in most small paid-social programs. You
+    need six variants to learn anything, each one takes a designer an hour, and by
+    the time they land the promo has moved on. So teams run two variants, learn
+    nothing, and conclude Instagram does not work for them.
+  audience: In-house marketers and small agencies running Meta paid social without a full-time designer
+  seo:
+    targetQuery: instagram static ad maker
+    # "how many instagram ad variants..." deliberately NOT listed here — that is
+    # how-to intent and belongs to the docs article. Two of our own pages
+    # chasing one query is the thing the cross-surface check exists to stop.
+    secondaryQueries:
+      - instagram ad creative generator
+      - meta ad creative variants
+      - bulk instagram ad creative
+    title: Instagram Static Ad Maker | Citeseen
+    metaDescription: >-
+      Generate on-brand static Instagram ad creative and copy variants in one run.
+      Feed and story sizes, Meta bulk-import sheet included. Try one free.
+    relatedCapabilities: [instagram-ad-publisher, ad-copy-tester, brand-kit-builder]
+  proof:
+    fixtures:
+      - ./fixtures/run-8f21-creatives.json
+      - ./fixtures/run-8f21-copy.json
+    liveDemo: true
+    showUsageStats: true
+  publishGate:
+    minRealRuns: 25
+    minSuccessRate: 0.9
+    minDistinctAccounts: 3
+    requiresHumanReview: true
+
+changelog:
+  - version: 1.4.0
+    date: "2026-08-24"
+    change: Pricing is now metered per variant with two placements included; a third placement costs 4 extra credits.
+    breaking: false
+  - version: 1.3.0
+    date: "2026-08-24"
+    change: Added the docs surface — inputs, limits, and failure modes now publish to docs.citeseen.ai and regenerate on every version bump.
+    breaking: false
+  - version: 1.2.0
+    date: "2026-08-19"
+    change: Angles are now seeded from the account's historically high-performing creative when Meta is connected.
+    breaking: false
+  - version: 1.1.0
+    date: "2026-08-05"
+    change: Added 9:16 story placement and the Meta bulk-import sheet.
+    breaking: false
+  - version: 1.0.0
+    date: "2026-07-22"
+    change: First release.
+    breaking: false

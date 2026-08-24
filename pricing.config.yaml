@@ -1,0 +1,46 @@
+# Repo-level pricing constants. Every capability manifest is measured against these,
+# so a change here re-checks the margin on all of them at once — which is the point.
+#
+# "Cost units" are an internal abstraction so manifests don't carry dollar figures
+# that go stale every time a model price moves. One cost unit is pinned to a dollar
+# value here and nowhere else.
+
+creditValueUsd: 0.01      # what one credit is worth to us when sold (see packaging below)
+costUnitUsd: 0.05         # what one internal cost unit costs us to serve
+
+# Global default; a capability may set a higher cost.marginFloor but never a lower one.
+minimumMarginFloor: 3.0
+
+# How credits reach customers. Kept here rather than in Stripe alone so the repo can
+# reason about it and CI can sanity-check plan economics against capability pricing.
+packaging:
+  plans:
+    - id: starter
+      monthlyUsd: 49
+      creditsIncluded: 6000
+      rolloverMonths: 1        # unused credits survive one month, then expire
+    - id: growth
+      monthlyUsd: 149
+      creditsIncluded: 20000
+      rolloverMonths: 2
+    - id: agency
+      monthlyUsd: 449
+      creditsIncluded: 70000
+      rolloverMonths: 3
+  topUps:
+    - credits: 5000
+      usd: 59                  # deliberately worse per-credit than a plan upgrade
+    - credits: 20000
+      usd: 199
+
+# Notes that are decisions, not documentation:
+#
+# - Rollover is capped rather than unlimited. Unlimited rollover turns credits into a
+#   liability that grows forever; zero rollover makes light months feel like theft and
+#   is the single most common complaint about credit pricing. A short window is the
+#   compromise most customers accept without thinking about it.
+# - Top-ups are priced worse than upgrading. If top-ups are cheaper per credit than the
+#   next plan, nobody upgrades and your revenue is lumpy forever.
+# - Plan credit allowances are set so the median account uses 60-70% of them. Above ~90%
+#   average utilisation the plans are underpriced; below ~40% customers notice they are
+#   paying for air and churn at renewal. Revisit both figures once there is real data.

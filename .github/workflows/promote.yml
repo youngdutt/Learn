@@ -1,0 +1,134 @@
+# Stage 2 of 2. Runs on a schedule, not on merge.
+#
+# This workflow is the whole scaled-content-abuse defence, expressed as code:
+# a capability's public page cannot be generated until the capability has
+# produced real results for real accounts. The page is therefore always
+# downstream of substance, never a template waiting for a noun.
+#
+# Google's policy targets "many pages generated for the primary purpose of
+# manipulating search rankings and not helping users" — automation is not the
+# violation, thinness is. So we automate everything except the substance and
+# the final human read.
+name: promote-capability
+
+on:
+  schedule:
+    - cron: "0 13 * * 2" # Tuesdays 09:00 America/Toronto
+  workflow_dispatch:
+    inputs:
+      id:
+        description: Capability id to force-evaluate (bypasses nothing, just scopes the run)
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  gate:
+    name: check publish gates
+    runs-on: ubuntu-latest
+    outputs:
+      eligible: ${{ steps.check.outputs.eligible }}
+      any: ${{ steps.check.outputs.any }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+
+      - id: check
+        env:
+          TELEMETRY_TOKEN: ${{ secrets.TELEMETRY_TOKEN }}
+        # For every capability with status beta|ga and no published page,
+        # query production telemetry and compare against marketing.publishGate:
+        #   realRuns        >= minRealRuns
+        #   successRate     >= minSuccessRate
+        #   distinctAccounts>= minDistinctAccounts
+        # Emits the eligible ids. Everything else waits for next Tuesday —
+        # which is the correct outcome, not a failure.
+        run: node tooling/ci/check-publish-gates.mjs
+             ${{ inputs.id && format('--only={0}', inputs.id) || '' }}
+             >> "$GITHUB_OUTPUT"
+
+  generate:
+    name: generate page + post
+    needs: gate
+    if: needs.gate.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        id: ${{ fromJson(needs.gate.outputs.eligible) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+
+      - name: Harvest real outputs
+        env:
+          TELEMETRY_TOKEN: ${{ secrets.TELEMETRY_TOKEN }}
+        # Pulls actual successful run outputs, scrubs customer identifiers, and
+        # commits them as fixtures. These are what make the page unfakeable:
+        # the visitor sees output this capability really produced, not a
+        # description of what it might produce.
+        # Accounts must have opted in; anything not opted in is never harvested.
+        run: node tooling/ci/harvest-fixtures.mjs ${{ matrix.id }} --limit=6 --scrub=strict
+
+      - name: Build landing page
+        # Generated from manifest + fixtures + live usage stats.
+        # Page structure is fixed; the substance is per-capability:
+        #   marketing.problem   -> above the fold, the job-to-be-done
+        #   runtime.inputs      -> "what you give it", rendered from the real schema
+        #   fixtures            -> real embedded output
+        #   proof.liveDemo      -> one free run, in-browser (pricing.freeTrialRuns)
+        #   usage stats         -> runs to date, median completion time
+        #   relatedCapabilities -> internal links to sibling pages
+        run: node tooling/gen/landing-page.mjs ${{ matrix.id }}
+             --out=apps/marketing/content/capabilities/${{ matrix.id }}.mdx
+
+      - name: Build announcement post
+        # Problem-first, not release-first. The post is built around
+        # marketing.problem and the fixtures; the capability appears as the
+        # resolution, not the subject. Release notes go to the changelog, which
+        # ship.yml already wrote — a weekly "we shipped X" blog is interesting
+        # to us and to nobody else.
+        run: node tooling/gen/announcement-post.mjs ${{ matrix.id }}
+             --angle=problem-first
+             --out=apps/marketing/content/blog/${{ matrix.id }}-launch.mdx
+
+      - name: Pre-flight content checks
+        # Hard fails, before a human is asked to spend attention:
+        #   - similarity vs every other published capability page must be
+        #     under 0.75; a page that differs only by noun swap is a liability
+        #   - at least one embedded fixture renders
+        #   - targetQuery is not already ranking-targeted by an existing page
+        #   - no unsubstantiated performance claims ("3x your CTR")
+        #   - reading level, broken links, missing alt text
+        #   - schema.org SoftwareApplication block validates
+        run: node tooling/ci/content-preflight.mjs ${{ matrix.id }}
+
+      - name: Open review PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # The one thing that is never automated. A human reads the page and the
+        # post and merges, or does not. Twenty minutes a week.
+        # Branch protection requires this label + one approval to merge into
+        # apps/marketing/content/**.
+        run: |
+          node tooling/ci/open-content-pr.mjs ${{ matrix.id }} \
+            --label=content-review \
+            --reviewer=marketing \
+            --title="Publish: ${{ matrix.id }}" \
+            --body-from=tooling/ci/templates/content-pr-body.md
+
+  publish:
+    name: publish on merge
+    # Site build + sitemap + IndexNow ping + social queue.
+    # Triggered by the content PR merging, not by this workflow.
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "see apps/marketing/.github/workflows/site-build.yml"
