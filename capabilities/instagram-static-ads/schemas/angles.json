@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Creative angles",
+  "type": "object",
+  "properties": {
+    "angles": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "title": "Angle name" },
+          "emotionalDriver": {
+            "type": "string",
+            "title": "Primary emotional driver",
+            "description": "No two angles in one response may share this."
+          },
+          "premise": { "type": "string", "title": "One-sentence creative premise" }
+        },
+        "required": ["name", "emotionalDriver", "premise"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["angles"],
+  "additionalProperties": false
+}

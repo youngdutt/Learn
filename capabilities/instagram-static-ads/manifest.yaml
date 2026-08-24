@@ -3,7 +3,7 @@ apiVersion: citeseen.ai/v1
 
 id: instagram-static-ads
 name: Instagram Static Ads
-version: 1.4.0
+version: 2.0.0
 status: beta
 category: paid-social
 tags: [instagram, meta-ads, creative, static, ad-copy]
@@ -51,14 +51,17 @@ runtime:
         kind: image
         label: Ad creatives
         embeddable: true
+        from: ${steps.qa.output[?passed].image}
       - key: copy_variants
         kind: json
         label: Primary text, headline, and description per creative
         embeddable: true
+        from: ${steps.write_copy.output}
       - key: handoff_sheet
         kind: csv
         label: Meta Ads Manager bulk-import sheet
         embeddable: false
+        from: ${steps.sheet.output}
     receipts: false # generates only; does not publish to Meta. See instagram-ad-publisher for that.
 
   graph:
@@ -120,7 +123,7 @@ runtime:
       with:
         template: meta-ads-bulk-import
         rows: ${steps.write_copy.output}
-        assets: ${steps.qa.output.passed}
+        assets: ${steps.qa.output[?passed].image}
 
   primitives:
     - context.load
@@ -267,6 +270,14 @@ marketing:
     requiresHumanReview: true
 
 changelog:
+  - version: 2.0.0
+    date: "2026-08-24"
+    change: >-
+      Artifacts now declare their source with an explicit `from` ref;
+      `creatives` selects only QA-passing images (${steps.qa.output[?passed].image})
+      instead of relying on artifact keys matching step ids. Output artifact
+      declarations changed shape, hence the MAJOR bump.
+    breaking: true
   - version: 1.4.0
     date: "2026-08-24"
     change: Pricing is now metered per variant with two placements included; a third placement costs 4 extra credits.

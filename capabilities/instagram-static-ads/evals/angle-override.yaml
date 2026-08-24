@@ -1,0 +1,23 @@
+# The optional `angle` input steers the angle generator instead of letting it
+# pick from prior performance.
+name: explicit-angle-override
+inputs:
+  offer: "Annual plan upgrade"
+  objective: sales
+  variantCount: 2
+  placements: ["1:1"]
+  angle: "urgency — the discount ends Friday"
+checks:
+  - grader: schema
+    target: artifacts.copy_variants
+    each: true
+    schemaFile: ./schemas/ad-copy.json
+  - grader: assertion
+    assert:
+      - { path: artifacts.copy_variants, lengthEquals: "${inputs.variantCount}" }
+      - { path: artifacts.creatives, lengthEquals: "${inputs.variantCount}" }
+  - grader: rubric
+    target: artifacts.copy_variants
+    rubric: >-
+      Every variant's copy clearly reflects urgency about a deadline (the
+      discount ending), rather than a generic benefit pitch.

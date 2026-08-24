@@ -1,0 +1,20 @@
+# CSV export template. Loaded by the export.csv primitive BY NAME — the
+# primitive knows how to render any template; it never knows this one exists.
+# `from` paths are resolved against each row object; `fromAsset` against the
+# asset aligned with the row by index (when assets are provided).
+name: meta-ads-bulk-import
+delimiter: ","
+columns:
+  - header: "Campaign Name"
+    from: campaignName
+    default: "Citeseen Import"
+  - header: "Ad Name"
+    from: headline
+  - header: "Primary Text"
+    from: primaryText
+  - header: "Headline"
+    from: headline
+  - header: "Description"
+    from: linkDescription
+  - header: "Image File Name"
+    fromAsset: images.0.url

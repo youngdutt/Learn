@@ -9,3 +9,4 @@ dist/
 !.env.example
 eval-report*.json
 .DS_Store
+.data/

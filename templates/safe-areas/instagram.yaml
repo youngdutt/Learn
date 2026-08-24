@@ -1,0 +1,8 @@
+# Safe-area profile, loaded by image.compose BY NAME. Platform UI overlays
+# (username bar, CTA, reels rail) eat into these margins; copy and logo must
+# stay inside them. Fractions of the rendered dimension.
+name: instagram
+placements:
+  "1:1":  { top: 0.06, bottom: 0.10, left: 0.05, right: 0.05 }
+  "4:5":  { top: 0.06, bottom: 0.12, left: 0.05, right: 0.05 }
+  "9:16": { top: 0.14, bottom: 0.20, left: 0.06, right: 0.06 }

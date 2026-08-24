@@ -1,0 +1,18 @@
+# Model tier resolution. Manifests name TIERS (reasoning-tier, fast-tier), never
+# model ids — a model swap is an edit here, not a change to any capability.
+#
+# Pricing is used by llm.structured to convert token usage into internal cost
+# units (see pricing.config.yaml: costUnitUsd). Keep prices current when models
+# move; a stale price here silently skews every margin check.
+
+tiers:
+  reasoning-tier: claude-opus-5
+  fast-tier: claude-opus-5   # deliberately Opus for now; flip to a cheaper model once eval baselines exist
+
+models:
+  claude-opus-5:
+    inputUsdPerMTok: 5.00
+    outputUsdPerMTok: 25.00
+  claude-haiku-4-5:
+    inputUsdPerMTok: 1.00
+    outputUsdPerMTok: 5.00

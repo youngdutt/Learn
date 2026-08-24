@@ -13,7 +13,7 @@
 
 import { Inngest } from "inngest";
 import type { CapabilityManifest, GraphStep } from "./types.js";
-import { resolveRefs } from "./refs.js";
+import { resolveRefs, evaluate } from "./refs.js";
 import { getPrimitive } from "@citeseen/primitives";
 import { CostLedger } from "./cost.js";
 
@@ -29,6 +29,27 @@ export interface RunContext {
   capabilityId: string;
   version: string;
   inputs: Record<string, unknown>;
+}
+
+/**
+ * The step-durability seam. Inngest's `step` satisfies it in production;
+ * LocalStepRunner satisfies it for evals and local dev. Everything else about
+ * execution is identical between the two — that is the point.
+ */
+export interface StepRunner {
+  run<T>(id: string, fn: () => Promise<T>): Promise<T>;
+}
+
+export interface ExecuteOptions {
+  /** Caller-supplied ledger, when the caller needs per-step cost afterwards (evals). */
+  ledger?: CostLedger;
+  logger?: { info: (msg: string) => void };
+}
+
+export interface ExecuteResult {
+  artifacts: Record<string, unknown>;
+  costUnits: number;
+  version: string;
 }
 
 /**
@@ -48,34 +69,55 @@ export function createCapabilityFunction(manifest: CapabilityManifest) {
     { event: `capability/${manifest.id}.requested` },
     async ({ event, step, logger }) => {
       const ctx = event.data as RunContext;
-      const ledger = new CostLedger(manifest.runtime.limits.maxCostUnits);
-      const results: Record<string, unknown> = {};
-
-      for (const node of manifest.runtime.graph) {
-        assertPrimitiveAllowed(manifest, node);
-
-        if (node.when && !evaluate(node.when, { inputs: ctx.inputs, steps: results })) {
-          logger.info(`skip ${node.id} (when=false)`);
-          continue;
-        }
-
-        results[node.id] = node.forEach
-          ? await runFanOut(node, ctx, results, ledger, step, manifest)
-          : await runOne(node, ctx, results, ledger, step, manifest);
-
-        // Hard ceiling. Unbounded inference against flat pricing is how these
-        // products die; the manifest declares the bound and we enforce it
-        // between steps rather than discovering it on the monthly bill.
-        ledger.assertWithinBudget(manifest.id, node.id);
-      }
-
-      return {
-        artifacts: collectArtifacts(manifest, results),
-        costUnits: ledger.total(),
-        version: manifest.version,
+      // Inngest types step.run as returning Jsonify<T> because results cross a
+      // JSON serialization boundary between steps. Primitive outputs are plain
+      // JSON data by construction, so adapting to the StepRunner seam is safe.
+      const runner: StepRunner = {
+        run: <T>(id: string, fn: () => Promise<T>) => step.run(id, fn) as Promise<T>,
       };
+      return executeGraph(manifest, ctx, runner, { logger });
     },
   );
+}
+
+/**
+ * Walks the graph. Extracted from the Inngest handler so evals and local dev
+ * execute THE SAME code the production runtime does — a second graph-walker
+ * would drift, and then eval numbers describe a runtime nobody ships.
+ */
+export async function executeGraph(
+  manifest: CapabilityManifest,
+  ctx: RunContext,
+  step: StepRunner,
+  options: ExecuteOptions = {},
+): Promise<ExecuteResult> {
+  const ledger = options.ledger ?? new CostLedger(manifest.runtime.limits.maxCostUnits);
+  const logger = options.logger;
+  const results: Record<string, unknown> = {};
+
+  for (const node of manifest.runtime.graph) {
+    assertPrimitiveAllowed(manifest, node);
+
+    if (node.when && !evaluate(node.when, { inputs: ctx.inputs, steps: results })) {
+      logger?.info(`skip ${node.id} (when=false)`);
+      continue;
+    }
+
+    results[node.id] = node.forEach
+      ? await runFanOut(node, ctx, results, ledger, step, manifest)
+      : await runOne(node, ctx, results, ledger, step, manifest);
+
+    // Hard ceiling. Unbounded inference against flat pricing is how these
+    // products die; the manifest declares the bound and we enforce it
+    // between steps rather than discovering it on the monthly bill.
+    ledger.assertWithinBudget(manifest.id, node.id);
+  }
+
+  return {
+    artifacts: collectArtifacts(manifest, ctx, results),
+    costUnits: ledger.total(),
+    version: manifest.version,
+  };
 }
 
 async function runOne(
@@ -83,11 +125,14 @@ async function runOne(
   ctx: RunContext,
   results: Record<string, unknown>,
   ledger: CostLedger,
-  step: { run: <T>(id: string, fn: () => Promise<T>) => Promise<T> },
+  step: StepRunner,
   manifest: CapabilityManifest,
 ) {
   const primitive = getPrimitive(node.primitive);
-  const args = resolveRefs(node.with ?? {}, { inputs: ctx.inputs, steps: results });
+  const args = resolveRefs(node.with ?? {}, { inputs: ctx.inputs, steps: results }) as Record<
+    string,
+    unknown
+  >;
 
   // Manifest-declared retry maps onto Inngest's step retry semantics.
   const attempts = node.retry?.maxAttempts ?? 1;
@@ -109,7 +154,7 @@ async function runFanOut(
   ctx: RunContext,
   results: Record<string, unknown>,
   ledger: CostLedger,
-  step: { run: <T>(id: string, fn: () => Promise<T>) => Promise<T> },
+  step: StepRunner,
   manifest: CapabilityManifest,
 ) {
   const items = resolveRefs(node.forEach!, { inputs: ctx.inputs, steps: results });
@@ -129,13 +174,15 @@ async function runFanOut(
           inputs: ctx.inputs,
           steps: results,
           item,
-        });
+        }) as Record<string, unknown>;
         return primitive.execute(args, {
           accountId: ctx.accountId,
           capabilityId: manifest.id,
           attempts: node.retry?.maxAttempts ?? 1,
           backoff: node.retry?.backoff ?? "exponential",
           onCost: (units: number) => ledger.add(node.id, units),
+          item,
+          itemIndex: i,
         });
       }),
     ),
@@ -155,10 +202,21 @@ function assertPrimitiveAllowed(manifest: CapabilityManifest, node: GraphStep) {
   }
 }
 
-function collectArtifacts(manifest: CapabilityManifest, results: Record<string, unknown>) {
+/**
+ * Artifacts declare where their value comes from with a `from` ref
+ * (`${steps.qa.output[?passed].image}`); the legacy fallback is a step whose
+ * id matches the artifact key.
+ */
+function collectArtifacts(
+  manifest: CapabilityManifest,
+  ctx: RunContext,
+  results: Record<string, unknown>,
+) {
+  const scope = { inputs: ctx.inputs, steps: results };
   return Object.fromEntries(
-    manifest.runtime.outputs.artifacts.map((a) => [a.key, results[a.key] ?? null]),
+    manifest.runtime.outputs.artifacts.map((a) => [
+      a.key,
+      a.from ? (resolveRefs(a.from, scope) ?? null) : (results[a.key] ?? null),
+    ]),
   );
 }
-
-declare function evaluate(expr: string, scope: Record<string, unknown>): boolean;

@@ -107,6 +107,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "key": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+                  "from": {
+                    "type": "string",
+                    "description": "Ref expression selecting this artifact's value from the run, e.g. ${steps.qa.output[?passed].image}. [?path] filters an array to elements where path is truthy. Without `from`, the artifact falls back to the result of a step whose id equals the key."
+                  },
                   "kind": {
                     "enum": ["markdown", "html", "image", "video", "csv", "json", "pdf", "url", "external_action"],
                     "description": "'external_action' means the run changed something outside Citeseen (a post published, a link placed). These require receipts — see outputs.receipts."

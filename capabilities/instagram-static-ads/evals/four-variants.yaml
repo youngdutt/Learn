@@ -1,0 +1,25 @@
+# The reference case: default-ish inputs, both feed placements.
+name: four-variants-two-placements
+inputs:
+  offer: "Spring onboarding promo — 20% off the first three months of the plant care subscription"
+  objective: sales
+  variantCount: 4
+  placements: ["1:1", "4:5"]
+checks:
+  - grader: schema
+    target: artifacts.copy_variants
+    each: true
+    schemaFile: ./schemas/ad-copy.json
+  - grader: assertion
+    assert:
+      - { path: artifacts.copy_variants, lengthEquals: "${inputs.variantCount}" }
+      - { path: artifacts.creatives, lengthEquals: "${inputs.variantCount}" }
+      - { path: artifacts.handoff_sheet.csv, exists: true }
+      - { path: artifacts.handoff_sheet.rowCount, equals: "${inputs.variantCount}" }
+  - grader: rubric
+    target: artifacts.copy_variants
+    rubric: >-
+      Each variant's copy expresses a distinct creative angle — no two variants
+      share the same primary emotional driver or read as rewordings of each
+      other. Copy is consistent with a warm, dryly funny brand voice and
+      contains no plant puns in headlines.

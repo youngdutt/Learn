@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ad copy variant",
+  "type": "object",
+  "properties": {
+    "primaryText": {
+      "type": "string",
+      "title": "Primary text",
+      "description": "Body copy above the creative. Meta truncates around 125 chars in feed."
+    },
+    "headline": { "type": "string", "title": "Headline", "maxLength": 255 },
+    "linkDescription": { "type": "string", "title": "Link description" }
+  },
+  "required": ["primaryText", "headline", "linkDescription"],
+  "additionalProperties": false
+}

@@ -1,0 +1,52 @@
+{
+  "brand": {
+    "name": "Fernline",
+    "kit": {
+      "logo": "fixture://brand/fernline/logo.svg",
+      "logoClearSpace": 0.5,
+      "colors": { "primary": "#0E4D3A", "secondary": "#F4EFE6", "accent": "#E8A13D" },
+      "fonts": { "heading": "Archivo", "body": "Inter" }
+    }
+  },
+  "products": {
+    "assets": [
+      "fixture://products/fernline/planter-hero.png",
+      "fixture://products/fernline/subscription-box.png"
+    ],
+    "catalog": [
+      { "name": "Self-watering planter", "price": 49 },
+      { "name": "Plant care subscription", "price": 12 }
+    ]
+  },
+  "audience": {
+    "summary": "Urban renters 25-40 who want plants but kill them; buy on convenience and guilt relief.",
+    "segments": ["new-plant-parents", "gift-buyers"]
+  },
+  "tone": {
+    "voice": "Warm, dryly funny, never precious. Short sentences. No plant puns in headlines.",
+    "banned": ["synergy", "elevate", "plant puns in headlines"]
+  },
+  "prior_outputs": [
+    {
+      "capability": "instagram-static-ads",
+      "outcome": "high_performing",
+      "angle": "guilt-free replacement",
+      "headline": "Your ferns deserve better than you",
+      "ctr": 0.031
+    },
+    {
+      "capability": "instagram-static-ads",
+      "outcome": "high_performing",
+      "angle": "gift positioning",
+      "headline": "The gift that stays alive",
+      "ctr": 0.027
+    },
+    {
+      "capability": "instagram-static-ads",
+      "outcome": "low_performing",
+      "angle": "feature dump",
+      "headline": "Reservoir-based hydration system",
+      "ctr": 0.004
+    }
+  ]
+}

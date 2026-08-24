@@ -1,0 +1,18 @@
+# The floor: one variant, story placement only. Exercises minimumCredits
+# territory and the 9:16 safe-area path.
+name: single-variant-story
+inputs:
+  offer: "Free repotting workshop for subscription members"
+  objective: leads
+  variantCount: 1
+  placements: ["9:16"]
+checks:
+  - grader: schema
+    target: artifacts.copy_variants
+    each: true
+    schemaFile: ./schemas/ad-copy.json
+  - grader: assertion
+    assert:
+      - { path: artifacts.copy_variants, lengthEquals: 1 }
+      - { path: artifacts.creatives, lengthEquals: 1 }
+      - { path: artifacts.handoff_sheet.rowCount, equals: 1 }
